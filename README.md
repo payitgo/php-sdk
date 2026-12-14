@@ -202,6 +202,33 @@ In Laravel, read the body with `$request->getContent()` and the header with
 **Testing it.** `$payitgo->webhooks->test()` queues a signed `ping` event to the webhook's
 URL and returns its delivery (`400` when no URL is set).
 
+## Relay
+
+If your server already takes payments through another gateway, it can keep doing so: it calls
+that gateway's routes at payitgo's relay address with a payitgo key, and payitgo creates each
+payment at your gateway with your gateway's own key
+([Keep your current gateway](https://api.payitgo.co/docs/relay)). The relay is turned on for
+an account by payitgo (ask support): until then `enabled` is `false` and setting a key is a
+`400`. Each mode has its own gateway key: a test key reads and sets the test one, a live key the
+live one.
+
+```php
+// Read the relay: whether it is on, its address, and the gateway key in use.
+$relay = $payitgo->relay->get();
+// ['enabled' => true, 'livemode' => false, 'url' => 'https://api.payitgo.co/relay/v1',
+//  'key' => ['last4' => '5678', 'set_at' => '2026-12-01T09:30:00Z']]   // 'key' => null while none is set
+
+// Set your gateway's key (payitgo checks it with your gateway first; safe to retry):
+$relay = $payitgo->relay->setKey(getenv('GATEWAY_API_KEY'));
+echo $relay['key']['last4'];
+```
+
+Your gateway's key is never returned, only its last 4 characters. A new live key takes over a
+day later: until then `$relay['key']['next']` holds its `last4` and `usable_at`, and the key
+in use stays. The first live key and every test key are used at once. A key your gateway does
+not accept is a `400` and nothing changes; a gateway that does not answer is a `502`; a
+storefront's key is a `403` on both calls, and so is a read-only key on `setKey`.
+
 ## Payouts
 
 Pay your own clients (withdrawals from your platform, payroll, prizes) from your **payout
@@ -439,6 +466,8 @@ $payitgo->webhooks->test();                           // the delivery of a "ping
 $payitgo->webhooks->constructEvent($rawBody, $signatureHeader, $secret = null, $tolerance = 300);
 \Payitgo\Webhook::constructEvent($rawBody, $signatureHeader, $secret, $tolerance = 300); // no client needed
 $payitgo->events->list(['type' => ['payout_item.*'], 'after' => …, 'created_after' => …, 'limit' => …]); // ['events' => […], 'has_more' => …]
+$payitgo->relay->get();                               // ['enabled' => …, 'livemode' => …, 'url' => …, 'key' => null or ['last4' => …, 'set_at' => …, 'next' => ['last4' => …, 'usable_at' => …]]]
+$payitgo->relay->setKey($gatewayKey);                 // the relay, with the new key's last 4
 
 $payitgo->payouts->request(['reference' => …, 'asset' => …, 'address' => …, 'amount' => …,
                           'tag' => …, 'name' => …, 'email' => …, 'note' => …, 'webhook_url' => …]); // the payment, in your open list

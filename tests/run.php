@@ -217,6 +217,58 @@ try {
         && $e->getMessage() === "a storefront's key cannot change the account's webhook: set webhook_url on its payments instead");
     check('a storefront\'s key reads it', $store->webhooks->get()['secret'] === $webhook['secret']);
 
+    // The relay (Keep your current gateway): the mode's gateway key, never returned but for its last 4.
+    $relay = $payitgo->relay->get();
+    $req = $last();
+    check('relay->get reads the mode\'s relay, its key null while none is set', $req['method'] === 'GET' && $req['path'] === '/v1/relay' && $req['body'] === null
+        && $req['headers']['authorization'] === 'Bearer ' . KEY && $relay['enabled'] === true && $relay['livemode'] === false
+        && $relay['url'] === 'https://api.payitgo.co/relay/v1' && array_key_exists('key', $relay) && $relay['key'] === null);
+
+    $relay = $payitgo->relay->setKey('gateway-test-key-1234');
+    $req = $last();
+    check('relay->setKey puts the key and returns the relay with its last 4', $req['method'] === 'PUT' && $req['path'] === '/v1/relay/key'
+        && $req['headers']['authorization'] === 'Bearer ' . KEY && $req['headers']['content-type'] === 'application/json'
+        && $req['body'] === ['key' => 'gateway-test-key-1234'] && $relay['key']['last4'] === '1234' && $relay['key']['set_at'] === '2026-12-01T09:30:00Z'
+        && !isset($relay['key']['next']) && !str_contains(json_encode($req['reply']), 'gateway-test-key'));
+    check('relay->get then reads the key set', $payitgo->relay->get()['key']['last4'] === '1234');
+    $relay = $payitgo->relay->setKey('gateway-test-key-5678');
+    check('a new test key is used at once', $relay['key']['last4'] === '5678' && !isset($relay['key']['next']));
+
+    $relay = $live->relay->setKey('gateway-live-key-5678');
+    $req = $last();
+    check('relay->setKey with a live key: the first one is used at once', $req['headers']['authorization'] === 'Bearer ' . LIVE_KEY
+        && $req['body'] === ['key' => 'gateway-live-key-5678'] && $relay['livemode'] === true && $relay['key']['last4'] === '5678' && !isset($relay['key']['next']));
+    $relay = $live->relay->setKey('gateway-live-key-9abc');
+    check('relay->setKey with a live key: a replacement waits as key.next', $relay['key']['last4'] === '5678'
+        && $relay['key']['next']['last4'] === '9abc' && $relay['key']['next']['usable_at'] === '2026-12-15T10:00:00Z');
+    $relay = $live->relay->get();
+    $req = $last();
+    check('relay->get reads the waiting key', $req['method'] === 'GET' && $req['path'] === '/v1/relay' && $req['headers']['authorization'] === 'Bearer ' . LIVE_KEY
+        && $relay['key']['next']['last4'] === '9abc' && $relay['key']['next']['usable_at'] === '2026-12-15T10:00:00Z');
+    $relay = $live->relay->setKey('gateway-live-key-5678');
+    check('setting the key in use again cancels the wait', $relay['key']['last4'] === '5678' && !isset($relay['key']['next']));
+    check('the test key is untouched by the live one', $payitgo->relay->get()['key']['last4'] === '5678' && $payitgo->relay->get()['livemode'] === false);
+
+    $e = apiError(fn () => $payitgo->relay->setKey('refused-gateway-key'));
+    check('relay->setKey: a key the gateway refuses is a 400', $e !== null && $e->status === 400 && $e->getMessage() === 'your gateway did not accept the key'
+        && !str_contains($e->getMessage(), 'refused-gateway-key'));
+    $e = apiError(fn () => $payitgo->relay->setKey('silent-gateway-key'));
+    check('relay->setKey: a gateway that does not answer is a 502', $e !== null && $e->status === 502);
+    $e = apiError(fn () => $store->relay->get());
+    check('relay->get: a storefront\'s key is a 403', $e !== null && $e->status === 403 && $e->getMessage() === "a storefront's key cannot use the relay: use an account key");
+    $e = apiError(fn () => $store->relay->setKey('gateway-test-key-1234'));
+    check('relay->setKey: a storefront\'s key is a 403', $e !== null && $e->status === 403 && $e->getMessage() === "a storefront's key cannot use the relay: use an account key");
+    file_put_contents($log, '');
+    foreach (['', '  '] as $empty) {
+        try {
+            $payitgo->relay->setKey($empty);
+            check('relay->setKey requires a key', false);
+        } catch (InvalidArgumentException $e) {
+            check('relay->setKey requires a key', $e->getMessage() === 'payitgo: the gateway key is required');
+        }
+    }
+    check('relay->setKey sends nothing without a key', file_get_contents($log) === '');
+
     $payment = $payitgo->payments->create(['order_id' => 'ORD-1', 'amount' => 10]);
     check('payments->create sends no webhook_url without one', $last()['body'] === ['order_id' => 'ORD-1', 'amount' => '10'] && !isset($payment['webhook_url']));
     $payment = $payitgo->payments->create(['order_id' => 'ORD-2', 'amount' => 10, 'webhook_url' => 'https://shop.example/own']);

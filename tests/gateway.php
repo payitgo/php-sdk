@@ -22,6 +22,9 @@ $webhook = $state['webhook'] ?? [
     'livemode' => false, 'url' => null, 'secret' => str_repeat('ab', 32),
     'created_at' => '2026-10-10T09:00:00Z', 'updated_at' => '2026-10-10T09:00:00Z',
 ];
+// The relay's gateway keys (Keep your current gateway), one per mode, each as
+// its last 4 characters and when it was set; null while the mode has none.
+$relayKeys = $state['relay'] ?? ['test' => null, 'live' => null];
 // The payments whose coin has been chosen: choosing again is a 409.
 $chosen = $state['chosen'] ?? [];
 // The payments being simulated: simulating again is a 409.
@@ -32,6 +35,37 @@ $storefront = ($headers['authorization'] ?? '') === 'Bearer ' . STORE_KEY;
 // The live key reads a live webhook (livemode true); the state keeps the test one.
 $live = ($headers['authorization'] ?? '') === 'Bearer ' . LIVE_KEY;
 $forbidden = [403, ['error' => "a storefront's key cannot change the account's webhook: set webhook_url on its payments instead"]];
+// The relay of the key's mode. A storefront's key reads and sets nothing of it.
+// Setting a key: 'refused-gateway-key' is one the gateway does not accept,
+// 'silent-gateway-key' one it does not answer for. A live key replacing the one in
+// use waits a day (next); the first live key and every test key are used at once;
+// setting the key in use again cancels a waiting one.
+$relay = function () use (&$relayKeys, $live): array {
+    return ['enabled' => true, 'livemode' => $live, 'url' => 'https://api.payitgo.co/relay/v1', 'key' => $relayKeys[$live ? 'live' : 'test']];
+};
+$setRelayKey = function () use (&$relayKeys, $live, $body, $relay): array {
+    $key = $body['key'] ?? '';
+    if (!is_string($key) || trim($key) === '') {
+        return [400, ['error' => 'key is required']];
+    }
+    if ($key === 'refused-gateway-key') {
+        return [400, ['error' => 'your gateway did not accept the key']];
+    }
+    if ($key === 'silent-gateway-key') {
+        return [502, ['error' => 'your gateway did not answer: nothing was kept, try again in a moment']];
+    }
+    $mode = $live ? 'live' : 'test';
+    $last4 = substr($key, -4);
+    $current = $relayKeys[$mode];
+    if ($current === null || !$live && $current['last4'] !== $last4) {
+        $relayKeys[$mode] = ['last4' => $last4, 'set_at' => '2026-12-01T09:30:00Z'];
+    } elseif ($current['last4'] === $last4) {
+        unset($relayKeys[$mode]['next']);
+    } else {
+        $relayKeys[$mode]['next'] = ['last4' => $last4, 'usable_at' => '2026-12-15T10:00:00Z'];
+    }
+    return [200, ['relay' => $relay()]];
+};
 // pay_1 (order 'ORD 7/1') was created without a coin; once chosen, it has its
 // address, amount, locked rate and 15 minutes.
 $withCoin = fn (string $token): array => [
@@ -568,6 +602,12 @@ $replay = function () use ($query, $storefront, $rfc3339, &$events): array {
             'attempts' => 0, 'max_attempts' => 7, 'next_attempt_at' => '2026-10-10T12:00:00Z',
             'created_at' => '2026-10-10T12:00:00Z',
         ]]],
+    $path === '/v1/relay' && $method === 'GET' => $storefront
+        ? [403, ['error' => "a storefront's key cannot use the relay: use an account key"]]
+        : [200, ['relay' => $relay()]],
+    $path === '/v1/relay/key' && $method === 'PUT' => $storefront
+        ? [403, ['error' => "a storefront's key cannot use the relay: use an account key"]]
+        : $setRelayKey(),
     $path === '/v1/payments' && $method === 'POST' => match (true) {
         (float) ($body['amount'] ?? 0) <= 0 => [400, ['error' => 'amount must be > 0']],
         !array_key_exists($currency, $rates) => [400, ['error' => 'currency must be the ISO 4217 code of a currency (USD, EUR, GBP, NGN…)']],
@@ -592,7 +632,7 @@ $replay = function () use ($query, $storefront, $rfc3339, &$events): array {
     $path === '/v1/events' && $method === 'GET' => $replay(),
     default => $payoutRoute() ?? [404, ['error' => 'not found']],
 };
-file_put_contents($stateFile, json_encode(['webhook' => $webhook, 'chosen' => $chosen, 'simulating' => $simulating,
+file_put_contents($stateFile, json_encode(['webhook' => $webhook, 'relay' => $relayKeys, 'chosen' => $chosen, 'simulating' => $simulating,
     'payouts' => $payouts, 'batches' => $batches, 'balances' => $balances, 'seq' => $seq, 'events' => $events, 'tick' => $tick]));
 file_put_contents((string) getenv('PAYITGO_GATEWAY_LOG'), json_encode([
     'status' => $status,

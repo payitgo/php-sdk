@@ -18,7 +18,7 @@ use Payitgo\Exception\PayitgoException;
  */
 final class Client
 {
-    public const VERSION = '0.9.0';
+    public const VERSION = '0.10.0';
 
     /** Used when neither base_url nor PAYITGO_BASE_URL is set. */
     private const DEFAULT_BASE_URL = 'https://api.payitgo.co';
@@ -36,6 +36,8 @@ final class Client
     public readonly PayoutBatches $payoutBatches;
     /** The payout wallet the payouts are paid from. */
     public readonly PayoutWallets $payoutWallets;
+    /** Keeping your current gateway: read the relay, set your gateway's key. */
+    public readonly Relay $relay;
 
     private string $baseUrl;
     private int $timeout;
@@ -75,6 +77,7 @@ final class Client
         $this->payouts = new Payouts($this);
         $this->payoutBatches = new PayoutBatches($this);
         $this->payoutWallets = new PayoutWallets($this);
+        $this->relay = new Relay($this);
     }
 
     /**
