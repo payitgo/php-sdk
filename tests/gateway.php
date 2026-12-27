@@ -38,7 +38,7 @@ $forbidden = [403, ['error' => "a storefront's key cannot change the account's w
 // The relay of the key's mode. A storefront's key reads and sets nothing of it.
 // Setting a key: 'refused-gateway-key' is one the gateway does not accept,
 // 'silent-gateway-key' one it does not answer for. A live key replacing the one in
-// use waits a day (next); the first live key and every test key are used at once;
+// use waits a day (next); the account's very first live key and every test key are used at once;
 // setting the key in use again cancels a waiting one.
 $relay = function () use (&$relayKeys, $live): array {
     return ['enabled' => true, 'livemode' => $live, 'url' => 'https://api.payitgo.co/relay/v1', 'key' => $relayKeys[$live ? 'live' : 'test']];

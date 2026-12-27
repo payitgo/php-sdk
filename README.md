@@ -50,7 +50,7 @@ http_response_code(200);
 ```
 
 Start with a test key, where you [simulate](#test-mode) what the customer pays; switch to
-a live key when the account owner has turned live mode on. A key does not say its mode
+a live key once the account owner has confirmed their email. A key does not say its mode
 (the dashboard shows a Test or Live badge next to it): `$payitgo->isLive()` asks payitgo,
 once.
 
@@ -225,7 +225,7 @@ echo $relay['key']['last4'];
 
 Your gateway's key is never returned, only its last 4 characters. A new live key takes over a
 day later: until then `$relay['key']['next']` holds its `last4` and `usable_at`, and the key
-in use stays. The first live key and every test key are used at once. A key your gateway does
+in use stays. The account's very first live key and every test key are used at once. A key your gateway does
 not accept is a `400` and nothing changes; a gateway that does not answer is a `502`; a
 storefront's key is a `403` on both calls, and so is a read-only key on `setKey`.
 
